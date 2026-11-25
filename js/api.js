@@ -29,7 +29,8 @@ async function handleApiResponse(response) {
 
   // Handle non-2xx HTTP status codes (e.g., 400, 404, 500)
   if (!response.ok) {
-    const errorMessage = extractErrorMessage(body, response.status);
+    console.error(`API Error (${response.status}):`, body || rawText);
+    const errorMessage = extractErrorMessage(body, response.status, rawText);
     throw new Error(errorMessage);
   }
 
@@ -46,23 +47,48 @@ async function handleApiResponse(response) {
 }
 
 /**
- * Extracts a clear, human-readable error message from API error payloads.
+ * Extracts a clear, human-readable error message from API error payloads,
+ * including ASP.NET Core validation ProblemDetails ({ title, errors }).
  */
-function extractErrorMessage(body, statusCode) {
+function extractErrorMessage(body, statusCode, rawText) {
   if (body && typeof body === 'object') {
+    // 1. ASP.NET Core validation errors object: { errors: { Field: ["msg1", "msg2"] } }
+    if (body.errors && typeof body.errors === 'object') {
+      const messages = [];
+      const fields = Object.keys(body.errors);
+
+      for (let i = 0; i < fields.length; i++) {
+        const field = fields[i];
+        const fieldErrors = body.errors[field];
+
+        if (Array.isArray(fieldErrors)) {
+          for (let j = 0; j < fieldErrors.length; j++) {
+            messages.push(`${field}: ${fieldErrors[j]}`);
+          }
+        } else if (fieldErrors) {
+          messages.push(`${field}: ${fieldErrors}`);
+        }
+      }
+
+      if (messages.length > 0) {
+        return messages.join(' | ');
+      }
+    }
+
+    // 2. Standard message / detail / title fields
     if (body.message) {
       return body.message;
     }
+    if (body.detail) {
+      return body.detail;
+    }
     if (body.title) {
-      // ASP.NET validation ProblemDetails format
-      if (body.errors && typeof body.errors === 'object') {
-        const firstFieldErrors = Object.values(body.errors).flat();
-        if (firstFieldErrors.length > 0) {
-          return firstFieldErrors.join(' ');
-        }
-      }
       return body.title;
     }
+  }
+
+  if (rawText && rawText.trim() !== '') {
+    return rawText.trim();
   }
 
   if (statusCode === 400) {

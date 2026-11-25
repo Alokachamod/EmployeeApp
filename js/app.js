@@ -8,6 +8,7 @@
 // In-memory data lists used for rendering, filtering, and lookups
 let allEmployees = [];
 let allDepartments = [];
+let editingEmployeeRecord = null;
 let pendingDeleteEmployeeId = null;
 let currentViewingEmployeeId = null;
 
@@ -102,6 +103,11 @@ async function initializeAppData() {
 async function loadDepartments() {
   try {
     allDepartments = await fetchDepartments();
+
+    if (allDepartments.length > 0) {
+      console.log('Sample department from GetDepartments:', allDepartments[0]);
+    }
+
     populateDepartmentDropdowns(allDepartments);
   } catch (error) {
     setApiStatus('offline', 'API Offline');
@@ -123,8 +129,8 @@ function populateDepartmentDropdowns(departments) {
 
   for (let i = 0; i < departments.length; i++) {
     const dept = departments[i];
-    const deptId = dept.departmentId;
-    const deptName = dept.departmentName || `Department ${deptId}`;
+    const deptId = dept.departmentId ?? dept.deptId ?? dept.id;
+    const deptName = dept.departmentName || dept.deptName || `Department ${deptId}`;
 
     const filterOption = document.createElement('option');
     filterOption.value = String(deptId);
@@ -190,6 +196,11 @@ async function loadEmployees() {
 
   try {
     allEmployees = await fetchEmployees();
+
+    if (allEmployees.length > 0) {
+      console.log('Sample employee from GetEmployees:', allEmployees[0]);
+    }
+
     setApiStatus('online', 'API Connected');
     updateKpiCards(allEmployees, allDepartments);
     applyFiltersAndRender();
@@ -207,23 +218,37 @@ async function loadEmployees() {
 /**
  * Filters allEmployees by the search query (name/email) and selected department,
  * then renders the filtered rows in the table.
+ * Matches department safely by both ID (normalized to string) and name (case-insensitive).
  */
 function applyFiltersAndRender() {
   const searchQuery = document.getElementById('searchInput').value.trim().toLowerCase();
-  const selectedDeptId = document.getElementById('departmentFilter').value;
+  const deptFilterSelect = document.getElementById('departmentFilter');
+  const selectedDeptId = deptFilterSelect.value;
+  const selectedDeptName =
+    deptFilterSelect.selectedIndex >= 0
+      ? deptFilterSelect.options[deptFilterSelect.selectedIndex].textContent
+      : '';
 
   const filtered = allEmployees.filter(function (emp) {
-    // Match search query against fullName or email
+    // 1. Match search query against fullName or email
     const name = (emp.fullName || '').toLowerCase();
     const email = (emp.email || '').toLowerCase();
     const matchesSearch =
       searchQuery === '' || name.includes(searchQuery) || email.includes(searchQuery);
 
-    // Match selected department
-    const empDeptId = emp.departmentId !== null && emp.departmentId !== undefined
-      ? String(emp.departmentId)
-      : '';
-    const matchesDept = selectedDeptId === '' || empDeptId === selectedDeptId;
+    // 2. Match selected department by ID OR by Name (fallback if API only returns departmentName)
+    let matchesDept = true;
+    if (selectedDeptId !== '') {
+      const empDeptId = emp.departmentId ?? emp.deptId ?? '';
+      const matchesById =
+        String(empDeptId) !== '' && String(empDeptId) === String(selectedDeptId);
+
+      const empDeptName = (emp.departmentName || emp.deptName || '').trim().toLowerCase();
+      const matchesByName =
+        empDeptName !== '' && empDeptName === selectedDeptName.trim().toLowerCase();
+
+      matchesDept = matchesById || matchesByName;
+    }
 
     return matchesSearch && matchesDept;
   });
@@ -422,6 +447,9 @@ async function openEditModal(id) {
   try {
     const employee = await fetchEmployeeById(id);
 
+    // Save the original record so PUT preserves any unedited required fields
+    editingEmployeeRecord = employee;
+
     document.getElementById('employeeIdInput').value = String(getEmployeeId(employee) || id);
     document.getElementById('fullNameInput').value = employee.fullName || '';
     document.getElementById('emailInput').value = employee.email || '';
@@ -437,9 +465,10 @@ async function openEditModal(id) {
       document.getElementById('dateOfJoiningInput').value = toDateInputValue(employee.dateOfJoining);
     }
 
-    if (employee.departmentId) {
-      document.getElementById('departmentInput').value = String(employee.departmentId);
-      await loadDesignations(employee.departmentId, employee.designationId);
+    const empDeptId = employee.departmentId ?? employee.deptId;
+    if (empDeptId) {
+      document.getElementById('departmentInput').value = String(empDeptId);
+      await loadDesignations(empDeptId, employee.designationId);
     }
   } catch (error) {
     showFormAlert(`Could not load employee details: ${error.message}`, 'danger');
@@ -530,7 +559,7 @@ async function handleFormSubmit(event) {
   }
 
   const editId = document.getElementById('employeeIdInput').value.trim();
-  const payload = buildEmployeePayload();
+  const payload = buildEmployeePayload(editId);
 
   setSaveButtonLoading(true);
 
@@ -631,8 +660,9 @@ function validateEmployeeForm() {
 /**
  * Builds the exact camelCase JSON payload expected by POST /CreateEmployee
  * and PUT /UpdateEmployee?id={id}.
+ * When editing, preserves unedited fields from GET /{id} and includes the numeric ID.
  */
-function buildEmployeePayload() {
+function buildEmployeePayload(editId) {
   const fullName = document.getElementById('fullNameInput').value.trim();
   const email = document.getElementById('emailInput').value.trim();
   const phone = document.getElementById('phoneInput').value.trim();
@@ -643,23 +673,38 @@ function buildEmployeePayload() {
   const employeeType = document.getElementById('employeeTypeInput').value;
   const salaryVal = document.getElementById('salaryInput').value.trim();
 
-  // Convert YYYY-MM-DD date input to an ISO date-time string
+  // Format date input (YYYY-MM-DD) as a valid ISO date-time string for ASP.NET Core
   let dateOfJoiningIso = null;
   if (dateOfJoiningVal !== '') {
-    dateOfJoiningIso = new Date(`${dateOfJoiningVal}T00:00:00.000Z`).toISOString();
+    dateOfJoiningIso = `${dateOfJoiningVal}T00:00:00`;
   }
 
-  return {
+  const formFields = {
     fullName: fullName,
     email: email,
     phone: phone !== '' ? phone : null,
     gender: gender !== '' ? gender : null,
     dateOfJoining: dateOfJoiningIso,
-    departmentId: departmentVal !== '' ? parseInt(departmentVal, 10) : null,
-    designationId: designationVal !== '' ? parseInt(designationVal, 10) : null,
+    departmentId: departmentVal !== '' ? Number(departmentVal) : null,
+    designationId: designationVal !== '' ? Number(designationVal) : null,
     employeeType: employeeType !== '' ? employeeType : null,
-    salary: salaryVal !== '' ? parseFloat(salaryVal) : null
+    salary: salaryVal !== '' ? Number(salaryVal) : null
   };
+
+  // For POST (Add Employee), return the clean form fields
+  if (!editId) {
+    return formFields;
+  }
+
+  // For PUT (Edit Employee), start with the original record from GET /{id}
+  // so any extra required fields are preserved, then apply edited form values
+  const payload = Object.assign({}, editingEmployeeRecord || {}, formFields);
+
+  // Include the employee's ID as a number using the exact ID property name from the API
+  const idPropertyName = getEmployeeIdPropertyName(editingEmployeeRecord);
+  payload[idPropertyName] = Number(editId);
+
+  return payload;
 }
 
 /**
@@ -669,6 +714,7 @@ function resetEmployeeForm() {
   const form = document.getElementById('employeeForm');
   form.reset();
   document.getElementById('employeeIdInput').value = '';
+  editingEmployeeRecord = null;
   clearFormAlert();
 
   const invalidFields = form.querySelectorAll('.is-invalid');
@@ -791,10 +837,26 @@ function clearFormAlert() {
  * Returns the employee ID regardless of whether the API field is employeeId or id.
  */
 function getEmployeeId(employee) {
-  if (employee.employeeId !== undefined && employee.employeeId !== null) {
+  if (employee && employee.employeeId !== undefined && employee.employeeId !== null) {
     return employee.employeeId;
   }
-  return employee.id;
+  return employee ? employee.id : null;
+}
+
+/**
+ * Detects the exact ID property name used by the API ('employeeId' or 'id').
+ */
+function getEmployeeIdPropertyName(employee) {
+  if (employee && 'employeeId' in employee) {
+    return 'employeeId';
+  }
+  if (employee && 'id' in employee) {
+    return 'id';
+  }
+  if (allEmployees.length > 0 && 'id' in allEmployees[0] && !('employeeId' in allEmployees[0])) {
+    return 'id';
+  }
+  return 'employeeId';
 }
 
 /**
@@ -804,10 +866,15 @@ function getDepartmentName(employee) {
   if (employee.departmentName) {
     return employee.departmentName;
   }
-  if (employee.departmentId) {
+  if (employee.deptName) {
+    return employee.deptName;
+  }
+  const empDeptId = employee.departmentId ?? employee.deptId;
+  if (empDeptId !== undefined && empDeptId !== null && empDeptId !== '') {
     for (let i = 0; i < allDepartments.length; i++) {
-      if (String(allDepartments[i].departmentId) === String(employee.departmentId)) {
-        return allDepartments[i].departmentName;
+      const deptId = allDepartments[i].departmentId ?? allDepartments[i].deptId ?? allDepartments[i].id;
+      if (String(deptId) === String(empDeptId)) {
+        return allDepartments[i].departmentName || allDepartments[i].deptName;
       }
     }
   }

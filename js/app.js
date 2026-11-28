@@ -1,343 +1,218 @@
-/**
- * js/app.js
- * ---------------------------------------------------------
- * UI, DOM manipulation, form validation, search/filter,
- * and event handlers for the Employee Management App.
- */
+let employees = [];
+let departments = [];
+let editingEmployee = null;
+let deleteId = null;
+let viewId = null;
 
-// In-memory data lists used for rendering, filtering, and lookups
-let allEmployees = [];
-let allDepartments = [];
-let editingEmployeeRecord = null;
-let pendingDeleteEmployeeId = null;
-let currentViewingEmployeeId = null;
+let formModal;
+let viewModal;
+let deleteModal;
 
-// Bootstrap Modal instances (initialized on DOMContentLoaded)
-let employeeFormModal = null;
-let viewEmployeeModal = null;
-let deleteConfirmModal = null;
-
-/**
- * Entry point: initializes Bootstrap modals, attaches event listeners,
- * and loads initial departments and employees from the REST API.
- */
 document.addEventListener('DOMContentLoaded', async function () {
-  employeeFormModal = new bootstrap.Modal(document.getElementById('employeeFormModal'));
-  viewEmployeeModal = new bootstrap.Modal(document.getElementById('viewEmployeeModal'));
-  deleteConfirmModal = new bootstrap.Modal(document.getElementById('deleteConfirmModal'));
+  formModal = new bootstrap.Modal(document.getElementById('employeeFormModal'));
+  viewModal = new bootstrap.Modal(document.getElementById('viewEmployeeModal'));
+  deleteModal = new bootstrap.Modal(document.getElementById('deleteConfirmModal'));
 
-  bindEventListeners();
-  await initializeAppData();
-});
-
-/**
- * Attaches all click, input, change, and submit event listeners.
- */
-function bindEventListeners() {
-  // Top bar "+ Add Employee" button
   document.getElementById('addEmployeeBtn').addEventListener('click', openAddModal);
+  document.getElementById('searchInput').addEventListener('input', filterEmployees);
+  document.getElementById('departmentFilter').addEventListener('change', filterEmployees);
+  document.getElementById('employeeForm').addEventListener('submit', saveEmployee);
+  document.getElementById('confirmDeleteBtn').addEventListener('click', confirmDelete);
 
-  // Empty-state action button
+  document.getElementById('refreshBtn').addEventListener('click', async function () {
+    await loadAllData();
+    showMessage('Directory refreshed.', 'success');
+  });
+
+  document.getElementById('departmentInput').addEventListener('change', function () {
+    loadDesignations(this.value);
+  });
+
+  document.getElementById('viewModalEditBtn').addEventListener('click', function () {
+    viewModal.hide();
+    openEditModal(viewId);
+  });
+
   document.getElementById('emptyStateActionBtn').addEventListener('click', function () {
-    const searchVal = document.getElementById('searchInput').value.trim();
-    const deptVal = document.getElementById('departmentFilter').value;
+    const search = document.getElementById('searchInput').value.trim();
+    const dept = document.getElementById('departmentFilter').value;
 
-    // If filters are active, reset them; otherwise open Add modal
-    if (searchVal !== '' || deptVal !== '') {
+    if (search !== '' || dept !== '') {
       document.getElementById('searchInput').value = '';
       document.getElementById('departmentFilter').value = '';
-      applyFiltersAndRender();
+      filterEmployees();
     } else {
       openAddModal();
     }
   });
 
-  // Search bar and Department filter
-  document.getElementById('searchInput').addEventListener('input', applyFiltersAndRender);
-  document.getElementById('departmentFilter').addEventListener('change', applyFiltersAndRender);
+  await loadAllData();
+});
 
-  // Refresh button
-  document.getElementById('refreshBtn').addEventListener('click', async function () {
-    await initializeAppData();
-    showAlert('Employee directory refreshed.', 'success');
-  });
-
-  // Dependent Department -> Designation dropdown inside the Add/Edit modal
-  document.getElementById('departmentInput').addEventListener('change', async function (event) {
-    const selectedDeptId = event.target.value;
-    await loadDesignations(selectedDeptId);
-  });
-
-  // Add / Edit form submission
-  document.getElementById('employeeForm').addEventListener('submit', handleFormSubmit);
-
-  // Edit button inside the View Details modal
-  document.getElementById('viewModalEditBtn').addEventListener('click', async function () {
-    if (currentViewingEmployeeId !== null) {
-      viewEmployeeModal.hide();
-      await openEditModal(currentViewingEmployeeId);
-    }
-  });
-
-  // Confirm Delete button inside the Delete Confirmation modal
-  document.getElementById('confirmDeleteBtn').addEventListener('click', async function () {
-    if (pendingDeleteEmployeeId !== null) {
-      await deleteEmployeeById(pendingDeleteEmployeeId);
-    }
-  });
-}
-
-/**
- * Loads departments and employees when the page starts or refreshes.
- */
-async function initializeAppData() {
-  setApiStatus('connecting', 'Connecting...');
+async function loadAllData() {
+  setStatus('connecting', 'Connecting...');
   await loadDepartments();
   await loadEmployees();
 }
 
-/**
- * Loads all departments via GET /GetDepartments and populates
- * both the toolbar filter dropdown and the modal form dropdown.
- */
 async function loadDepartments() {
   try {
-    allDepartments = await fetchDepartments();
+    departments = await fetchDepartments();
 
-    if (allDepartments.length > 0) {
-      console.log('Sample department from GetDepartments:', allDepartments[0]);
+    const filterDropdown = document.getElementById('departmentFilter');
+    const formDropdown = document.getElementById('departmentInput');
+
+    filterDropdown.innerHTML = '<option value="">All Departments</option>';
+    formDropdown.innerHTML = '<option value="">Select department</option>';
+
+    for (const dept of departments) {
+      const id = dept.departmentId || dept.deptId || dept.id;
+      const name = dept.departmentName || dept.deptName || 'Department ' + id;
+
+      filterDropdown.innerHTML += `<option value="${id}">${name}</option>`;
+      formDropdown.innerHTML += `<option value="${id}">${name}</option>`;
     }
-
-    populateDepartmentDropdowns(allDepartments);
-  } catch (error) {
-    setApiStatus('offline', 'API Offline');
-    showAlert(`Failed to load departments: ${error.message}`, 'danger');
+  } catch (err) {
+    setStatus('offline', 'API Offline');
+    showMessage('Could not load departments: ' + err.message, 'danger');
   }
 }
 
-/**
- * Populates the toolbar filter and form department <select> elements.
- */
-function populateDepartmentDropdowns(departments) {
-  const filterSelect = document.getElementById('departmentFilter');
-  const formSelect = document.getElementById('departmentInput');
-
-  const previousFilterValue = filterSelect.value;
-
-  filterSelect.innerHTML = '<option value="">All Departments</option>';
-  formSelect.innerHTML = '<option value="">Select department</option>';
-
-  for (let i = 0; i < departments.length; i++) {
-    const dept = departments[i];
-    const deptId = dept.departmentId ?? dept.deptId ?? dept.id;
-    const deptName = dept.departmentName || dept.deptName || `Department ${deptId}`;
-
-    const filterOption = document.createElement('option');
-    filterOption.value = String(deptId);
-    filterOption.textContent = deptName;
-    filterSelect.appendChild(filterOption);
-
-    const formOption = document.createElement('option');
-    formOption.value = String(deptId);
-    formOption.textContent = deptName;
-    formSelect.appendChild(formOption);
-  }
-
-  filterSelect.value = previousFilterValue;
-}
-
-/**
- * Loads designations for a selected department via
- * GET /GetDesignationsByDeptId?deptId={deptId}.
- * Optionally pre-selects a designationId (used when editing an employee).
- */
-async function loadDesignations(deptId, selectedDesignationId) {
-  const designationSelect = document.getElementById('designationInput');
+async function loadDesignations(deptId, selectedId) {
+  const dropdown = document.getElementById('designationInput');
 
   if (!deptId) {
-    designationSelect.innerHTML = '<option value="">Select a department first</option>';
-    designationSelect.disabled = true;
+    dropdown.innerHTML = '<option value="">Select a department first</option>';
+    dropdown.disabled = true;
     return;
   }
 
-  designationSelect.innerHTML = '<option value="">Loading designations...</option>';
-  designationSelect.disabled = true;
+  dropdown.innerHTML = '<option value="">Loading...</option>';
+  dropdown.disabled = true;
 
   try {
-    const designations = await fetchDesignationsByDeptId(deptId);
-    designationSelect.innerHTML = '<option value="">Select designation</option>';
+    const list = await fetchDesignationsByDeptId(deptId);
+    dropdown.innerHTML = '<option value="">Select designation</option>';
 
-    for (let i = 0; i < designations.length; i++) {
-      const item = designations[i];
-      const option = document.createElement('option');
-      option.value = String(item.designationId);
-      option.textContent = item.designationName || `Designation ${item.designationId}`;
-      designationSelect.appendChild(option);
+    for (const item of list) {
+      dropdown.innerHTML += `<option value="${item.designationId}">${item.designationName}</option>`;
     }
 
-    designationSelect.disabled = false;
-
-    if (selectedDesignationId) {
-      designationSelect.value = String(selectedDesignationId);
+    dropdown.disabled = false;
+    if (selectedId) {
+      dropdown.value = selectedId;
     }
-  } catch (error) {
-    designationSelect.innerHTML = '<option value="">Could not load designations</option>';
-    designationSelect.disabled = true;
-    showFormAlert(`Failed to load designations: ${error.message}`, 'danger');
+  } catch (err) {
+    dropdown.innerHTML = '<option value="">Failed to load</option>';
+    showFormError('Could not load designations: ' + err.message);
   }
 }
 
-/**
- * Loads all employees via GET /GetEmployees, updates the KPI summary cards,
- * and renders the employee table.
- */
 async function loadEmployees() {
-  setTableLoading(true);
+  document.getElementById('tableLoading').classList.remove('d-none');
+  document.getElementById('tableWrapper').classList.add('d-none');
+  document.getElementById('tableEmptyState').classList.add('d-none');
 
   try {
-    allEmployees = await fetchEmployees();
-
-    if (allEmployees.length > 0) {
-      console.log('Sample employee from GetEmployees:', allEmployees[0]);
-    }
-
-    setApiStatus('online', 'API Connected');
-    updateKpiCards(allEmployees, allDepartments);
-    applyFiltersAndRender();
-  } catch (error) {
-    setApiStatus('offline', 'API Offline');
-    allEmployees = [];
-    updateKpiCards([], allDepartments);
-    renderEmployeeTable([]);
-    showAlert(`Failed to load employees: ${error.message}`, 'danger');
+    employees = await fetchEmployees();
+    setStatus('online', 'API Connected');
+    updateStats();
+    filterEmployees();
+  } catch (err) {
+    setStatus('offline', 'API Offline');
+    employees = [];
+    updateStats();
+    showEmployees([]);
+    showMessage('Could not load employees: ' + err.message, 'danger');
   } finally {
-    setTableLoading(false);
+    document.getElementById('tableLoading').classList.add('d-none');
   }
 }
 
-/**
- * Filters allEmployees by the search query (name/email) and selected department,
- * then renders the filtered rows in the table.
- * Matches department safely by both ID (normalized to string) and name (case-insensitive).
- */
-function applyFiltersAndRender() {
-  const searchQuery = document.getElementById('searchInput').value.trim().toLowerCase();
-  const deptFilterSelect = document.getElementById('departmentFilter');
-  const selectedDeptId = deptFilterSelect.value;
-  const selectedDeptName =
-    deptFilterSelect.selectedIndex >= 0
-      ? deptFilterSelect.options[deptFilterSelect.selectedIndex].textContent
-      : '';
+function filterEmployees() {
+  const search = document.getElementById('searchInput').value.trim().toLowerCase();
+  const deptSelect = document.getElementById('departmentFilter');
+  const selectedDeptId = deptSelect.value;
+  const selectedDeptName = deptSelect.options[deptSelect.selectedIndex].text.trim().toLowerCase();
 
-  const filtered = allEmployees.filter(function (emp) {
-    // 1. Match search query against fullName or email
+  const result = [];
+
+  for (const emp of employees) {
     const name = (emp.fullName || '').toLowerCase();
     const email = (emp.email || '').toLowerCase();
-    const matchesSearch =
-      searchQuery === '' || name.includes(searchQuery) || email.includes(searchQuery);
+    const matchSearch = search === '' || name.includes(search) || email.includes(search);
 
-    // 2. Match selected department by ID OR by Name (fallback if API only returns departmentName)
-    let matchesDept = true;
+    let matchDept = true;
     if (selectedDeptId !== '') {
-      const empDeptId = emp.departmentId ?? emp.deptId ?? '';
-      const matchesById =
-        String(empDeptId) !== '' && String(empDeptId) === String(selectedDeptId);
-
+      const empDeptId = emp.departmentId || emp.deptId || '';
       const empDeptName = (emp.departmentName || emp.deptName || '').trim().toLowerCase();
-      const matchesByName =
-        empDeptName !== '' && empDeptName === selectedDeptName.trim().toLowerCase();
 
-      matchesDept = matchesById || matchesByName;
+      const sameId = String(empDeptId) === String(selectedDeptId);
+      const sameName = empDeptName !== '' && empDeptName === selectedDeptName;
+      matchDept = sameId || sameName;
     }
 
-    return matchesSearch && matchesDept;
-  });
-
-  renderEmployeeTable(filtered);
-}
-
-/**
- * Calculates and displays the 4 KPI summary cards from live API data.
- */
-function updateKpiCards(employees, departments) {
-  const totalCount = employees.length;
-  const deptCount = departments.length;
-
-  let permanentCount = 0;
-  let contractCount = 0;
-  let partTimeCount = 0;
-  let salarySum = 0;
-  let salaryValidCount = 0;
-
-  for (let i = 0; i < employees.length; i++) {
-    const emp = employees[i];
-    const type = (emp.employeeType || '').toLowerCase();
-
-    if (type === 'permanent') {
-      permanentCount++;
-    } else if (type === 'contract') {
-      contractCount++;
-    } else if (type === 'part-time') {
-      partTimeCount++;
-    }
-
-    const numericSalary = Number(emp.salary);
-    if (emp.salary !== null && emp.salary !== undefined && !Number.isNaN(numericSalary) && numericSalary > 0) {
-      salarySum += numericSalary;
-      salaryValidCount++;
+    if (matchSearch && matchDept) {
+      result.push(emp);
     }
   }
 
-  const avgSalary = salaryValidCount > 0 ? salarySum / salaryValidCount : 0;
-
-  document.getElementById('kpiTotalEmployees').textContent = String(totalCount);
-  document.getElementById('kpiDepartments').textContent = String(deptCount);
-  document.getElementById('kpiTypeSplit').textContent = `${permanentCount} / ${contractCount}`;
-
-  const partTimeEl = document.getElementById('kpiPartTimeSub');
-  if (partTimeCount > 0) {
-    partTimeEl.textContent = `+ ${partTimeCount} Part-time`;
-  } else {
-    partTimeEl.textContent = '';
-  }
-
-  document.getElementById('kpiAvgSalary').textContent =
-    salaryValidCount > 0 ? formatCurrency(avgSalary) : '—';
+  showEmployees(result);
 }
 
-/**
- * Renders the employee rows into the HTML table, or displays the empty state
- * when no matching records exist.
- */
-function renderEmployeeTable(employees) {
-  const tableBody = document.getElementById('employeeTableBody');
+function updateStats() {
+  let permanent = 0;
+  let contract = 0;
+  let partTime = 0;
+  let totalSalary = 0;
+  let salaryCount = 0;
+
+  for (const emp of employees) {
+    if (emp.employeeType === 'Permanent') {
+      permanent++;
+    } else if (emp.employeeType === 'Contract') {
+      contract++;
+    } else if (emp.employeeType === 'Part-time') {
+      partTime++;
+    }
+
+    if (emp.salary && Number(emp.salary) > 0) {
+      totalSalary += Number(emp.salary);
+      salaryCount++;
+    }
+  }
+
+  document.getElementById('kpiTotalEmployees').textContent = employees.length;
+  document.getElementById('kpiDepartments').textContent = departments.length;
+  document.getElementById('kpiTypeSplit').textContent = permanent + ' / ' + contract;
+  document.getElementById('kpiPartTimeSub').textContent = partTime > 0 ? '+ ' + partTime + ' Part-time' : '';
+  document.getElementById('kpiAvgSalary').textContent = salaryCount > 0 ? formatMoney(Math.round(totalSalary / salaryCount)) : '—';
+}
+
+function showEmployees(list) {
+  const tbody = document.getElementById('employeeTableBody');
   const tableWrapper = document.getElementById('tableWrapper');
   const emptyState = document.getElementById('tableEmptyState');
-  const resultCount = document.getElementById('tableResultCount');
 
-  resultCount.textContent = `Showing ${employees.length} of ${allEmployees.length}`;
+  document.getElementById('tableResultCount').textContent = 'Showing ' + list.length + ' of ' + employees.length;
 
-  if (employees.length === 0) {
-    tableBody.innerHTML = '';
+  if (list.length === 0) {
+    tbody.innerHTML = '';
     tableWrapper.classList.add('d-none');
     emptyState.classList.remove('d-none');
 
-    const hasActiveFilter =
+    const hasFilter =
       document.getElementById('searchInput').value.trim() !== '' ||
       document.getElementById('departmentFilter').value !== '';
 
-    const titleEl = document.getElementById('emptyStateTitle');
-    const subtitleEl = document.getElementById('emptyStateSubtitle');
-    const actionBtn = document.getElementById('emptyStateActionBtn');
-
-    if (hasActiveFilter) {
-      titleEl.textContent = 'No matching employees';
-      subtitleEl.textContent = 'Try adjusting your search query or department filter.';
-      actionBtn.innerHTML = '<i class="bi bi-x-circle me-1"></i>Clear Filters';
+    if (hasFilter) {
+      document.getElementById('emptyStateTitle').textContent = 'No matching employees';
+      document.getElementById('emptyStateSubtitle').textContent = 'Try changing your search or department filter.';
+      document.getElementById('emptyStateActionBtn').innerHTML = '<i class="bi bi-x-circle me-1"></i>Clear Filters';
     } else {
-      titleEl.textContent = 'No employees found';
-      subtitleEl.textContent = 'Get started by adding your first employee to the directory.';
-      actionBtn.innerHTML = '<i class="bi bi-plus-lg me-1"></i>Add Employee';
+      document.getElementById('emptyStateTitle').textContent = 'No employees found';
+      document.getElementById('emptyStateSubtitle').textContent = 'Add your first employee to get started.';
+      document.getElementById('emptyStateActionBtn').innerHTML = '<i class="bi bi-plus-lg me-1"></i>Add Employee';
     }
     return;
   }
@@ -345,65 +220,42 @@ function renderEmployeeTable(employees) {
   emptyState.classList.add('d-none');
   tableWrapper.classList.remove('d-none');
 
-  let rowsHtml = '';
+  let html = '';
 
-  for (let i = 0; i < employees.length; i++) {
-    const emp = employees[i];
-    const id = getEmployeeId(emp);
-    const fullName = emp.fullName || 'Unnamed Employee';
+  for (const emp of list) {
+    const id = emp.employeeId || emp.id;
+    const name = emp.fullName || 'Unnamed';
     const email = emp.email || '—';
-    const initials = getInitials(fullName);
-    const departmentName = getDepartmentName(emp);
-    const designationName = emp.designationName || '—';
-    const typeBadgeHtml = buildEmployeeTypeBadge(emp.employeeType);
-    const formattedSalary = formatCurrency(emp.salary);
-    const formattedDate = formatDate(emp.dateOfJoining);
+    const dept = getDeptName(emp);
+    const role = emp.designationName || '—';
 
-    rowsHtml += `
+    html += `
       <tr>
         <td class="ps-4">
           <div class="d-flex align-items-center gap-3">
-            <div class="avatar-circle">${escapeHtml(initials)}</div>
+            <div class="avatar-circle">${getInitials(name)}</div>
             <div>
-              <div class="employee-name">${escapeHtml(fullName)}</div>
-              <div class="employee-email">${escapeHtml(email)}</div>
+              <div class="employee-name">${name}</div>
+              <div class="employee-email">${email}</div>
             </div>
           </div>
         </td>
         <td>
-          <div class="fw-medium">${escapeHtml(departmentName)}</div>
-          <div class="small text-muted">${escapeHtml(designationName)}</div>
+          <div class="fw-medium">${dept}</div>
+          <div class="small text-muted">${role}</div>
         </td>
-        <td>${typeBadgeHtml}</td>
-        <td class="fw-medium">${escapeHtml(formattedSalary)}</td>
-        <td class="text-muted">${escapeHtml(formattedDate)}</td>
+        <td>${getTypeBadge(emp.employeeType)}</td>
+        <td class="fw-medium">${formatMoney(emp.salary)}</td>
+        <td class="text-muted">${formatDate(emp.dateOfJoining)}</td>
         <td class="text-end pe-4">
           <div class="d-inline-flex align-items-center gap-1">
-            <button
-              type="button"
-              class="action-btn"
-              title="View details"
-              aria-label="View ${escapeHtml(fullName)}"
-              onclick="openViewModal(${id})"
-            >
+            <button type="button" class="action-btn" title="View" onclick="openViewModal(${id})">
               <i class="bi bi-eye"></i>
             </button>
-            <button
-              type="button"
-              class="action-btn action-btn-edit"
-              title="Edit employee"
-              aria-label="Edit ${escapeHtml(fullName)}"
-              onclick="openEditModal(${id})"
-            >
+            <button type="button" class="action-btn action-btn-edit" title="Edit" onclick="openEditModal(${id})">
               <i class="bi bi-pencil"></i>
             </button>
-            <button
-              type="button"
-              class="action-btn action-btn-delete"
-              title="Delete employee"
-              aria-label="Delete ${escapeHtml(fullName)}"
-              onclick="openDeleteModal(${id})"
-            >
+            <button type="button" class="action-btn action-btn-delete" title="Delete" onclick="openDeleteModal(${id})">
               <i class="bi bi-trash3"></i>
             </button>
           </div>
@@ -412,566 +264,296 @@ function renderEmployeeTable(employees) {
     `;
   }
 
-  tableBody.innerHTML = rowsHtml;
+  tbody.innerHTML = html;
 }
 
-/**
- * Opens the Add/Edit modal in "Add Employee" mode with a clean form.
- */
 function openAddModal() {
-  resetEmployeeForm();
-
+  resetForm();
   document.getElementById('employeeFormModalLabel').textContent = 'Add Employee';
-  document.getElementById('employeeFormModalSubtitle').textContent =
-    'Fill in the employee details below. Fields marked with * are required.';
   document.getElementById('saveBtnLabel').textContent = 'Add Employee';
-
-  employeeFormModal.show();
+  formModal.show();
 }
 
-/**
- * Fetches a single employee via GET /{id}, fills the modal form,
- * loads the matching department's designations, and opens the modal in Edit mode.
- */
 async function openEditModal(id) {
-  resetEmployeeForm();
-
+  resetForm();
   document.getElementById('employeeFormModalLabel').textContent = 'Edit Employee';
-  document.getElementById('employeeFormModalSubtitle').textContent =
-    'Update the employee information below and click Save Changes.';
   document.getElementById('saveBtnLabel').textContent = 'Save Changes';
-
-  setSaveButtonLoading(true);
-  employeeFormModal.show();
+  formModal.show();
 
   try {
-    const employee = await fetchEmployeeById(id);
+    const emp = await fetchEmployeeById(id);
+    editingEmployee = emp;
 
-    // Save the original record so PUT preserves any unedited required fields
-    editingEmployeeRecord = employee;
+    document.getElementById('employeeIdInput').value = emp.employeeId || emp.id || id;
+    document.getElementById('fullNameInput').value = emp.fullName || '';
+    document.getElementById('emailInput').value = emp.email || '';
+    document.getElementById('phoneInput').value = emp.phone || '';
+    document.getElementById('genderInput').value = emp.gender || '';
+    document.getElementById('employeeTypeInput').value = emp.employeeType || '';
+    document.getElementById('salaryInput').value = emp.salary || '';
 
-    document.getElementById('employeeIdInput').value = String(getEmployeeId(employee) || id);
-    document.getElementById('fullNameInput').value = employee.fullName || '';
-    document.getElementById('emailInput').value = employee.email || '';
-    document.getElementById('phoneInput').value = employee.phone || '';
-    document.getElementById('genderInput').value = employee.gender || '';
-    document.getElementById('employeeTypeInput').value = employee.employeeType || '';
-
-    if (employee.salary !== null && employee.salary !== undefined) {
-      document.getElementById('salaryInput').value = employee.salary;
+    if (emp.dateOfJoining) {
+      document.getElementById('dateOfJoiningInput').value = emp.dateOfJoining.split('T')[0];
     }
 
-    if (employee.dateOfJoining) {
-      document.getElementById('dateOfJoiningInput').value = toDateInputValue(employee.dateOfJoining);
+    const deptId = emp.departmentId || emp.deptId;
+    if (deptId) {
+      document.getElementById('departmentInput').value = deptId;
+      await loadDesignations(deptId, emp.designationId);
     }
-
-    const empDeptId = employee.departmentId ?? employee.deptId;
-    if (empDeptId) {
-      document.getElementById('departmentInput').value = String(empDeptId);
-      await loadDesignations(empDeptId, employee.designationId);
-    }
-  } catch (error) {
-    showFormAlert(`Could not load employee details: ${error.message}`, 'danger');
-  } finally {
-    setSaveButtonLoading(false);
+  } catch (err) {
+    showFormError('Could not load employee: ' + err.message);
   }
 }
 
-/**
- * Fetches fresh employee details via GET /{id} and opens the read-only View Modal.
- */
 async function openViewModal(id) {
-  currentViewingEmployeeId = id;
-
-  const loadingEl = document.getElementById('viewModalLoading');
-  const contentEl = document.getElementById('viewModalContent');
-
-  loadingEl.classList.remove('d-none');
-  contentEl.classList.add('d-none');
-  viewEmployeeModal.show();
+  viewId = id;
+  document.getElementById('viewModalLoading').classList.remove('d-none');
+  document.getElementById('viewModalContent').classList.add('d-none');
+  viewModal.show();
 
   try {
-    const employee = await fetchEmployeeById(id);
-    const fullName = employee.fullName || 'Unnamed Employee';
+    const emp = await fetchEmployeeById(id);
+    const name = emp.fullName || 'Unnamed';
 
-    let designationName = employee.designationName || '—';
-    if (!employee.designationName && employee.departmentId && employee.designationId) {
-      try {
-        const designations = await fetchDesignationsByDeptId(employee.departmentId);
-        for (let i = 0; i < designations.length; i++) {
-          if (String(designations[i].designationId) === String(employee.designationId)) {
-            designationName = designations[i].designationName;
-            break;
-          }
-        }
-      } catch (designationError) {
-        // Keep fallback '—' if designation lookup fails
-      }
-    }
+    document.getElementById('viewAvatar').textContent = getInitials(name);
+    document.getElementById('viewFullName').textContent = name;
+    document.getElementById('viewEmail').textContent = emp.email || '—';
+    document.getElementById('viewTypeBadge').innerHTML = getTypeBadge(emp.employeeType);
+    document.getElementById('viewDepartment').textContent = getDeptName(emp);
+    document.getElementById('viewDesignation').textContent = emp.designationName || '—';
+    document.getElementById('viewPhone').textContent = emp.phone || '—';
+    document.getElementById('viewGender').textContent = emp.gender || '—';
+    document.getElementById('viewSalary').textContent = formatMoney(emp.salary);
+    document.getElementById('viewDateOfJoining').textContent = formatDate(emp.dateOfJoining);
 
-    document.getElementById('viewAvatar').textContent = getInitials(fullName);
-    document.getElementById('viewFullName').textContent = fullName;
-    document.getElementById('viewEmail').textContent = employee.email || '—';
-    document.getElementById('viewTypeBadge').innerHTML = buildEmployeeTypeBadge(employee.employeeType);
-    document.getElementById('viewDepartment').textContent = getDepartmentName(employee);
-    document.getElementById('viewDesignation').textContent = designationName;
-    document.getElementById('viewPhone').textContent = employee.phone || '—';
-    document.getElementById('viewGender').textContent = employee.gender || '—';
-    document.getElementById('viewSalary').textContent = formatCurrency(employee.salary);
-    document.getElementById('viewDateOfJoining').textContent = formatDate(employee.dateOfJoining);
-
-    loadingEl.classList.add('d-none');
-    contentEl.classList.remove('d-none');
-  } catch (error) {
-    viewEmployeeModal.hide();
-    showAlert(`Failed to fetch employee details: ${error.message}`, 'danger');
+    document.getElementById('viewModalLoading').classList.add('d-none');
+    document.getElementById('viewModalContent').classList.remove('d-none');
+  } catch (err) {
+    viewModal.hide();
+    showMessage('Could not load employee details: ' + err.message, 'danger');
   }
 }
 
-/**
- * Opens the safe Delete Confirmation modal for the selected employee.
- */
 function openDeleteModal(id) {
-  pendingDeleteEmployeeId = id;
+  deleteId = id;
+  let empName = 'this employee';
 
-  let displayName = 'this employee';
-  for (let i = 0; i < allEmployees.length; i++) {
-    if (String(getEmployeeId(allEmployees[i])) === String(id)) {
-      displayName = allEmployees[i].fullName || displayName;
+  for (const emp of employees) {
+    if (String(emp.employeeId || emp.id) === String(id)) {
+      empName = emp.fullName || empName;
       break;
     }
   }
 
-  document.getElementById('deleteEmployeeName').textContent = displayName;
-  deleteConfirmModal.show();
+  document.getElementById('deleteEmployeeName').textContent = empName;
+  deleteModal.show();
 }
 
-/**
- * Validates and submits the Add / Edit employee form.
- * Calls POST /CreateEmployee for new records or PUT /UpdateEmployee?id={id} for edits.
- */
-async function handleFormSubmit(event) {
+async function saveEmployee(event) {
   event.preventDefault();
-  clearFormAlert();
+  document.getElementById('formAlertContainer').innerHTML = '';
 
-  if (!validateEmployeeForm()) {
+  if (!checkForm()) {
     return;
   }
 
-  const editId = document.getElementById('employeeIdInput').value.trim();
-  const payload = buildEmployeePayload(editId);
+  const editId = document.getElementById('employeeIdInput').value;
+  const dateVal = document.getElementById('dateOfJoiningInput').value;
+  const deptVal = document.getElementById('departmentInput').value;
+  const desigVal = document.getElementById('designationInput').value;
+  const salaryVal = document.getElementById('salaryInput').value;
 
-  setSaveButtonLoading(true);
+  const formData = {
+    fullName: document.getElementById('fullNameInput').value.trim(),
+    email: document.getElementById('emailInput').value.trim(),
+    phone: document.getElementById('phoneInput').value.trim() || null,
+    gender: document.getElementById('genderInput').value || null,
+    dateOfJoining: dateVal ? dateVal + 'T00:00:00' : null,
+    departmentId: deptVal ? Number(deptVal) : null,
+    designationId: desigVal ? Number(desigVal) : null,
+    employeeType: document.getElementById('employeeTypeInput').value || null,
+    salary: salaryVal ? Number(salaryVal) : null
+  };
 
-  try {
-    if (editId === '') {
-      await createEmployee(payload);
-      employeeFormModal.hide();
-      showAlert(`Employee "${payload.fullName}" was added successfully.`, 'success');
-    } else {
-      await updateEmployee(editId, payload);
-      employeeFormModal.hide();
-      showAlert(`Employee "${payload.fullName}" was updated successfully.`, 'success');
-    }
-
-    await loadEmployees();
-  } catch (error) {
-    showFormAlert(error.message, 'danger');
-  } finally {
-    setSaveButtonLoading(false);
-  }
-}
-
-/**
- * Deletes an employee via DELETE /DeleteEmployee?id={id} and refreshes the table.
- */
-async function deleteEmployeeById(id) {
-  const deleteBtn = document.getElementById('confirmDeleteBtn');
-  const spinner = document.getElementById('deleteBtnSpinner');
-
-  deleteBtn.disabled = true;
+  const saveBtn = document.getElementById('saveEmployeeBtn');
+  const spinner = document.getElementById('saveBtnSpinner');
+  saveBtn.disabled = true;
   spinner.classList.remove('d-none');
 
   try {
-    await deleteEmployee(id);
-    deleteConfirmModal.hide();
-    showAlert('Employee deleted successfully.', 'success');
+    if (editId === '') {
+      await createEmployee(formData);
+      formModal.hide();
+      showMessage('Employee added successfully.', 'success');
+    } else {
+      const payload = Object.assign({}, editingEmployee || {}, formData);
+      if (editingEmployee && 'id' in editingEmployee && !('employeeId' in editingEmployee)) {
+        payload.id = Number(editId);
+      } else {
+        payload.employeeId = Number(editId);
+      }
+
+      await updateEmployee(editId, payload);
+      formModal.hide();
+      showMessage('Employee updated successfully.', 'success');
+    }
+
     await loadEmployees();
-  } catch (error) {
-    deleteConfirmModal.hide();
-    showAlert(`Failed to delete employee: ${error.message}`, 'danger');
+  } catch (err) {
+    showFormError(err.message);
   } finally {
-    deleteBtn.disabled = false;
+    saveBtn.disabled = false;
     spinner.classList.add('d-none');
-    pendingDeleteEmployeeId = null;
   }
 }
 
-/**
- * Validates required and optional form fields according to the API specification.
- * Returns true if all inputs are valid, or false otherwise.
- */
-function validateEmployeeForm() {
-  let isValid = true;
+async function confirmDelete() {
+  const btn = document.getElementById('confirmDeleteBtn');
+  const spinner = document.getElementById('deleteBtnSpinner');
+  btn.disabled = true;
+  spinner.classList.remove('d-none');
 
-  const fullNameInput = document.getElementById('fullNameInput');
+  try {
+    await deleteEmployee(deleteId);
+    deleteModal.hide();
+    showMessage('Employee deleted successfully.', 'success');
+    await loadEmployees();
+  } catch (err) {
+    deleteModal.hide();
+    showMessage('Delete failed: ' + err.message, 'danger');
+  } finally {
+    btn.disabled = false;
+    spinner.classList.add('d-none');
+  }
+}
+
+function checkForm() {
+  let valid = true;
+
+  const nameInput = document.getElementById('fullNameInput');
   const emailInput = document.getElementById('emailInput');
   const phoneInput = document.getElementById('phoneInput');
   const salaryInput = document.getElementById('salaryInput');
 
-  // Clear previous validation states
-  fullNameInput.classList.remove('is-invalid');
+  nameInput.classList.remove('is-invalid');
   emailInput.classList.remove('is-invalid');
   phoneInput.classList.remove('is-invalid');
   salaryInput.classList.remove('is-invalid');
 
-  // 1. Full Name: required, max 150 characters
-  const fullName = fullNameInput.value.trim();
-  if (fullName === '' || fullName.length > 150) {
-    fullNameInput.classList.add('is-invalid');
-    isValid = false;
+  if (nameInput.value.trim() === '' || nameInput.value.trim().length > 150) {
+    nameInput.classList.add('is-invalid');
+    valid = false;
   }
 
-  // 2. Email: required, valid email format
-  const email = emailInput.value.trim();
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (email === '' || !emailPattern.test(email)) {
+  if (!emailInput.value.includes('@') || !emailInput.value.includes('.')) {
     emailInput.classList.add('is-invalid');
-    isValid = false;
+    valid = false;
   }
 
-  // 3. Phone: optional, but if entered must be a 10-digit number
   const phone = phoneInput.value.trim();
-  if (phone !== '' && !/^\d{10}$/.test(phone)) {
+  if (phone !== '' && (phone.length !== 10 || isNaN(phone))) {
     phoneInput.classList.add('is-invalid');
-    isValid = false;
+    valid = false;
   }
 
-  // 4. Salary: optional, but if entered must be >= 0
-  const salaryVal = salaryInput.value.trim();
-  if (salaryVal !== '' && (Number.isNaN(Number(salaryVal)) || Number(salaryVal) < 0)) {
+  if (salaryInput.value !== '' && Number(salaryInput.value) < 0) {
     salaryInput.classList.add('is-invalid');
-    isValid = false;
+    valid = false;
   }
 
-  return isValid;
+  return valid;
 }
 
-/**
- * Builds the exact camelCase JSON payload expected by POST /CreateEmployee
- * and PUT /UpdateEmployee?id={id}.
- * When editing, preserves unedited fields from GET /{id} and includes the numeric ID.
- */
-function buildEmployeePayload(editId) {
-  const fullName = document.getElementById('fullNameInput').value.trim();
-  const email = document.getElementById('emailInput').value.trim();
-  const phone = document.getElementById('phoneInput').value.trim();
-  const gender = document.getElementById('genderInput').value;
-  const dateOfJoiningVal = document.getElementById('dateOfJoiningInput').value;
-  const departmentVal = document.getElementById('departmentInput').value;
-  const designationVal = document.getElementById('designationInput').value;
-  const employeeType = document.getElementById('employeeTypeInput').value;
-  const salaryVal = document.getElementById('salaryInput').value.trim();
-
-  // Format date input (YYYY-MM-DD) as a valid ISO date-time string for ASP.NET Core
-  let dateOfJoiningIso = null;
-  if (dateOfJoiningVal !== '') {
-    dateOfJoiningIso = `${dateOfJoiningVal}T00:00:00`;
-  }
-
-  const formFields = {
-    fullName: fullName,
-    email: email,
-    phone: phone !== '' ? phone : null,
-    gender: gender !== '' ? gender : null,
-    dateOfJoining: dateOfJoiningIso,
-    departmentId: departmentVal !== '' ? Number(departmentVal) : null,
-    designationId: designationVal !== '' ? Number(designationVal) : null,
-    employeeType: employeeType !== '' ? employeeType : null,
-    salary: salaryVal !== '' ? Number(salaryVal) : null
-  };
-
-  // For POST (Add Employee), return the clean form fields
-  if (!editId) {
-    return formFields;
-  }
-
-  // For PUT (Edit Employee), start with the original record from GET /{id}
-  // so any extra required fields are preserved, then apply edited form values
-  const payload = Object.assign({}, editingEmployeeRecord || {}, formFields);
-
-  // Include the employee's ID as a number using the exact ID property name from the API
-  const idPropertyName = getEmployeeIdPropertyName(editingEmployeeRecord);
-  payload[idPropertyName] = Number(editId);
-
-  return payload;
-}
-
-/**
- * Resets all fields, validation styles, and dependent dropdowns in the form modal.
- */
-function resetEmployeeForm() {
-  const form = document.getElementById('employeeForm');
-  form.reset();
+function resetForm() {
+  document.getElementById('employeeForm').reset();
   document.getElementById('employeeIdInput').value = '';
-  editingEmployeeRecord = null;
-  clearFormAlert();
+  document.getElementById('formAlertContainer').innerHTML = '';
+  editingEmployee = null;
 
-  const invalidFields = form.querySelectorAll('.is-invalid');
-  for (let i = 0; i < invalidFields.length; i++) {
-    invalidFields[i].classList.remove('is-invalid');
+  const invalid = document.querySelectorAll('#employeeForm .is-invalid');
+  for (const field of invalid) {
+    field.classList.remove('is-invalid');
   }
 
-  const designationSelect = document.getElementById('designationInput');
-  designationSelect.innerHTML = '<option value="">Select a department first</option>';
-  designationSelect.disabled = true;
+  const desig = document.getElementById('designationInput');
+  desig.innerHTML = '<option value="">Select a department first</option>';
+  desig.disabled = true;
 }
 
-/* =========================================================
-   UI Helper Functions
-   ========================================================= */
-
-/**
- * Updates the top-bar live API connection status pill.
- */
-function setApiStatus(state, label) {
+function setStatus(type, text) {
   const dot = document.getElementById('apiStatusDot');
-  const text = document.getElementById('apiStatusText');
-
-  dot.classList.remove('status-dot-online', 'status-dot-connecting', 'status-dot-offline');
-
-  if (state === 'online') {
-    dot.classList.add('status-dot-online');
-  } else if (state === 'offline') {
-    dot.classList.add('status-dot-offline');
-  } else {
-    dot.classList.add('status-dot-connecting');
-  }
-
-  text.textContent = label;
+  dot.className = 'status-dot status-dot-' + type;
+  document.getElementById('apiStatusText').textContent = text;
 }
 
-/**
- * Toggles the loading spinner inside the employee table card.
- */
-function setTableLoading(isLoading) {
-  const loadingEl = document.getElementById('tableLoading');
-  const tableWrapper = document.getElementById('tableWrapper');
-  const emptyState = document.getElementById('tableEmptyState');
-
-  if (isLoading) {
-    loadingEl.classList.remove('d-none');
-    tableWrapper.classList.add('d-none');
-    emptyState.classList.add('d-none');
-  } else {
-    loadingEl.classList.add('d-none');
-  }
-}
-
-/**
- * Toggles the loading spinner on the Add/Edit modal's Save button.
- */
-function setSaveButtonLoading(isLoading) {
-  const saveBtn = document.getElementById('saveEmployeeBtn');
-  const spinner = document.getElementById('saveBtnSpinner');
-
-  saveBtn.disabled = isLoading;
-  if (isLoading) {
-    spinner.classList.remove('d-none');
-  } else {
-    spinner.classList.add('d-none');
-  }
-}
-
-/**
- * Displays a dismissible Bootstrap alert at the top of the page.
- * Success alerts auto-dismiss after 4 seconds.
- */
-function showAlert(message, type) {
-  const container = document.getElementById('alertContainer');
-  const iconClass = type === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill';
-
-  const alertDiv = document.createElement('div');
-  alertDiv.className = `alert alert-${type} alert-dismissible fade show d-flex align-items-center gap-2 shadow-sm`;
-  alertDiv.setAttribute('role', 'alert');
-  alertDiv.innerHTML = `
-    <i class="bi ${iconClass}"></i>
-    <span>${escapeHtml(message)}</span>
-    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+function showMessage(text, type) {
+  const box = document.getElementById('alertContainer');
+  box.innerHTML = `
+    <div class="alert alert-${type} alert-dismissible fade show shadow-sm" role="alert">
+      ${text}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
   `;
-
-  container.innerHTML = '';
-  container.appendChild(alertDiv);
 
   if (type === 'success') {
     setTimeout(function () {
-      if (alertDiv.parentNode) {
-        const bsAlert = bootstrap.Alert.getOrCreateInstance(alertDiv);
-        bsAlert.close();
-      }
-    }, 4000);
+      box.innerHTML = '';
+    }, 3500);
   }
 }
 
-/**
- * Displays an error alert inside the Add/Edit modal.
- */
-function showFormAlert(message, type) {
-  const container = document.getElementById('formAlertContainer');
-  container.innerHTML = `
-    <div class="alert alert-${type} d-flex align-items-center gap-2 py-2 mb-0" role="alert">
-      <i class="bi bi-exclamation-triangle-fill"></i>
-      <span class="small">${escapeHtml(message)}</span>
-    </div>
+function showFormError(text) {
+  document.getElementById('formAlertContainer').innerHTML = `
+    <div class="alert alert-danger py-2 mb-0 small" role="alert">${text}</div>
   `;
 }
 
-/**
- * Clears any alert inside the Add/Edit modal.
- */
-function clearFormAlert() {
-  document.getElementById('formAlertContainer').innerHTML = '';
-}
-
-/**
- * Returns the employee ID regardless of whether the API field is employeeId or id.
- */
-function getEmployeeId(employee) {
-  if (employee && employee.employeeId !== undefined && employee.employeeId !== null) {
-    return employee.employeeId;
+function getDeptName(emp) {
+  if (emp.departmentName) {
+    return emp.departmentName;
   }
-  return employee ? employee.id : null;
-}
-
-/**
- * Detects the exact ID property name used by the API ('employeeId' or 'id').
- */
-function getEmployeeIdPropertyName(employee) {
-  if (employee && 'employeeId' in employee) {
-    return 'employeeId';
-  }
-  if (employee && 'id' in employee) {
-    return 'id';
-  }
-  if (allEmployees.length > 0 && 'id' in allEmployees[0] && !('employeeId' in allEmployees[0])) {
-    return 'id';
-  }
-  return 'employeeId';
-}
-
-/**
- * Resolves a department name from the employee object or the cached departments list.
- */
-function getDepartmentName(employee) {
-  if (employee.departmentName) {
-    return employee.departmentName;
-  }
-  if (employee.deptName) {
-    return employee.deptName;
-  }
-  const empDeptId = employee.departmentId ?? employee.deptId;
-  if (empDeptId !== undefined && empDeptId !== null && empDeptId !== '') {
-    for (let i = 0; i < allDepartments.length; i++) {
-      const deptId = allDepartments[i].departmentId ?? allDepartments[i].deptId ?? allDepartments[i].id;
-      if (String(deptId) === String(empDeptId)) {
-        return allDepartments[i].departmentName || allDepartments[i].deptName;
-      }
+  const empDeptId = emp.departmentId || emp.deptId;
+  for (const dept of departments) {
+    const id = dept.departmentId || dept.deptId || dept.id;
+    if (String(id) === String(empDeptId)) {
+      return dept.departmentName || dept.deptName;
     }
   }
   return 'Unassigned';
 }
 
-/**
- * Extracts up to 2 uppercase initials from a full name for the avatar circle.
- */
-function getInitials(fullName) {
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 0 || parts[0] === '') {
-    return '?';
+function getInitials(name) {
+  const words = name.trim().split(' ');
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
   }
-  if (parts.length === 1) {
-    return parts[0].substring(0, 2).toUpperCase();
-  }
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
 }
 
-/**
- * Returns a styled badge HTML string for Permanent, Contract, or Part-time.
- */
-function buildEmployeeTypeBadge(employeeType) {
-  if (!employeeType) {
-    return '<span class="type-badge type-badge-default">Unspecified</span>';
+function getTypeBadge(type) {
+  if (type === 'Permanent') {
+    return '<span class="type-badge type-badge-permanent">Permanent</span>';
   }
-
-  const normalized = employeeType.toLowerCase();
-  let badgeClass = 'type-badge-default';
-
-  if (normalized === 'permanent') {
-    badgeClass = 'type-badge-permanent';
-  } else if (normalized === 'contract') {
-    badgeClass = 'type-badge-contract';
-  } else if (normalized === 'part-time') {
-    badgeClass = 'type-badge-parttime';
+  if (type === 'Contract') {
+    return '<span class="type-badge type-badge-contract">Contract</span>';
   }
-
-  return `<span class="type-badge ${badgeClass}">${escapeHtml(employeeType)}</span>`;
+  if (type === 'Part-time') {
+    return '<span class="type-badge type-badge-parttime">Part-time</span>';
+  }
+  return '<span class="type-badge type-badge-default">Unspecified</span>';
 }
 
-/**
- * Formats a numeric salary as USD currency (e.g., $75,000).
- */
-function formatCurrency(amount) {
-  if (amount === null || amount === undefined || amount === '') {
+function formatMoney(amount) {
+  if (!amount) {
     return '—';
   }
-  const numeric = Number(amount);
-  if (Number.isNaN(numeric)) {
-    return '—';
-  }
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0
-  }).format(numeric);
+  return '$' + Number(amount).toLocaleString();
 }
 
-/**
- * Formats an ISO date string into a readable date (e.g., Nov 25, 2026).
- */
-function formatDate(dateString) {
-  if (!dateString) {
+function formatDate(dateStr) {
+  if (!dateStr) {
     return '—';
   }
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) {
-    return '—';
-  }
-  return date.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric'
-  });
-}
-
-/**
- * Converts an ISO date string into YYYY-MM-DD for <input type="date">.
- */
-function toDateInputValue(dateString) {
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  return date.toISOString().split('T')[0];
-}
-
-/**
- * Escapes special HTML characters to prevent XSS when inserting text into HTML.
- */
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return new Date(dateStr).toLocaleDateString();
 }

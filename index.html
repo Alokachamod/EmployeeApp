@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Employee Directory — Employee Management App</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+    integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+    crossorigin="anonymous"
+  />
+
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <nav class="navbar navbar-expand-md bg-white border-bottom sticky-top top-navbar">
+    <div class="container-xl py-1">
+      <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="#">
+        <span class="brand-icon d-inline-flex align-items-center justify-content-center">
+          <i class="bi bi-people-fill"></i>
+        </span>
+        <span>Employee Directory</span>
+      </a>
+
+      <div class="d-flex align-items-center gap-3 ms-auto">
+        <div
+          id="apiStatusBadge"
+          class="api-status-pill d-inline-flex align-items-center gap-2"
+          title="REST API connection status"
+        >
+          <span id="apiStatusDot" class="status-dot status-dot-connecting"></span>
+          <span id="apiStatusText" class="small fw-medium">Connecting...</span>
+        </div>
+
+        <button
+          id="addEmployeeBtn"
+          type="button"
+          class="btn btn-primary btn-sm px-3 py-2 d-inline-flex align-items-center gap-2 fw-medium"
+        >
+          <i class="bi bi-plus-lg"></i>
+          <span>Add Employee</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container-xl py-4">
+    <div id="alertContainer" class="mb-3" aria-live="polite"></div>
+
+    <section class="row g-3 mb-4" aria-label="Employee statistics">
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="card kpi-card h-100">
+          <div class="card-body d-flex align-items-center justify-content-between">
+            <div>
+              <p class="kpi-label mb-1">Total Employees</p>
+              <h2 id="kpiTotalEmployees" class="kpi-value mb-0">—</h2>
+            </div>
+            <div class="kpi-icon kpi-icon-indigo">
+              <i class="bi bi-people"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="card kpi-card h-100">
+          <div class="card-body d-flex align-items-center justify-content-between">
+            <div>
+              <p class="kpi-label mb-1">Departments</p>
+              <h2 id="kpiDepartments" class="kpi-value mb-0">—</h2>
+            </div>
+            <div class="kpi-icon kpi-icon-slate">
+              <i class="bi bi-building"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="card kpi-card h-100">
+          <div class="card-body d-flex align-items-center justify-content-between">
+            <div>
+              <p class="kpi-label mb-1">Permanent / Contract</p>
+              <h2 id="kpiTypeSplit" class="kpi-value mb-0">—</h2>
+              <small id="kpiPartTimeSub" class="text-muted d-block mt-1"></small>
+            </div>
+            <div class="kpi-icon kpi-icon-emerald">
+              <i class="bi bi-briefcase"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-sm-6 col-lg-3">
+        <div class="card kpi-card h-100">
+          <div class="card-body d-flex align-items-center justify-content-between">
+            <div>
+              <p class="kpi-label mb-1">Average Salary</p>
+              <h2 id="kpiAvgSalary" class="kpi-value mb-0">—</h2>
+            </div>
+            <div class="kpi-icon kpi-icon-amber">
+              <i class="bi bi-cash-stack"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card directory-card">
+      <div class="card-header bg-white border-bottom py-3 px-4">
+        <div class="row g-2 align-items-center">
+          <div class="col-12 col-md-5 col-lg-5">
+            <div class="input-group search-input-group">
+              <span class="input-group-text bg-white border-end-0 text-muted">
+                <i class="bi bi-search"></i>
+              </span>
+              <input
+                id="searchInput"
+                type="search"
+                class="form-control border-start-0 ps-0"
+                placeholder="Search by name or email..."
+                aria-label="Search employees by name or email"
+              />
+            </div>
+          </div>
+
+          <div class="col-8 col-md-4 col-lg-3">
+            <select
+              id="departmentFilter"
+              class="form-select"
+              aria-label="Filter by department"
+            >
+              <option value="">All Departments</option>
+            </select>
+          </div>
+
+          <div class="col-4 col-md-3 col-lg-4 d-flex align-items-center justify-content-end gap-3">
+            <span id="tableResultCount" class="small text-muted d-none d-lg-inline"></span>
+            <button
+              id="refreshBtn"
+              type="button"
+              class="btn btn-outline-secondary btn-sm px-3 py-2 d-inline-flex align-items-center gap-2"
+              title="Refresh employee list"
+            >
+              <i class="bi bi-arrow-clockwise"></i>
+              <span class="d-none d-sm-inline">Refresh</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-body p-0 position-relative">
+        <div id="tableLoading" class="state-container text-center py-5 d-none">
+          <div class="spinner-border text-primary mb-3" role="status">
+            <span class="visually-hidden">Loading employees...</span>
+          </div>
+          <p class="text-muted mb-0">Loading employee records...</p>
+        </div>
+
+        <div id="tableEmptyState" class="state-container text-center py-5 px-3 d-none">
+          <div class="empty-state-icon mx-auto mb-3">
+            <i class="bi bi-person-x"></i>
+          </div>
+          <h5 id="emptyStateTitle" class="fw-semibold mb-1">No employees found</h5>
+          <p id="emptyStateSubtitle" class="text-muted small mb-3">
+            Get started by adding your first employee to the directory.
+          </p>
+          <button
+            id="emptyStateActionBtn"
+            type="button"
+            class="btn btn-primary btn-sm px-3 py-2"
+          >
+            <i class="bi bi-plus-lg me-1"></i>Add Employee
+          </button>
+        </div>
+
+        <div id="tableWrapper" class="table-responsive">
+          <table class="table employee-table align-middle mb-0">
+            <thead>
+              <tr>
+                <th scope="col" class="ps-4">Employee</th>
+                <th scope="col">Department &amp; Role</th>
+                <th scope="col">Type</th>
+                <th scope="col">Salary</th>
+                <th scope="col">Joined</th>
+                <th scope="col" class="text-end pe-4">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="employeeTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div
+    class="modal fade"
+    id="employeeFormModal"
+    tabindex="-1"
+    aria-labelledby="employeeFormModalLabel"
+    aria-hidden="true"
+  >
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+      <div class="modal-content border-0 shadow-lg">
+        <div class="modal-header border-bottom px-4 py-3">
+          <div>
+            <h5 class="modal-title fw-semibold mb-0" id="employeeFormModalLabel">
+              Add Employee
+            </h5>
+            <p class="text-muted small mb-0" id="employeeFormModalSubtitle">
+              Fill in the employee details below. Fields marked with * are required.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn-close"
+            data-bs-dismiss="modal"
+            aria-label="Close"
+          ></button>
+        </div>
+
+        <form id="employeeForm" novalidate>
+          <div class="modal-body px-4 py-4">
+            <div id="formAlertContainer" class="mb-3"></div>
+            <input type="hidden" id="employeeIdInput" />
+
+            <div class="row g-3">
+              <div class="col-12 col-md-6">
+                <label for="fullNameInput" class="form-label fw-medium">
+                  Full Name <span class="text-danger">*</span>
+                </label>
+                <input
+                  type="text"
+                  class="form-control"
+                  id="fullNameInput"
+                  maxlength="150"
+                  placeholder="e.g. Jane Doe"
+                  required
+                />
+                <div class="invalid-feedback" id="fullNameFeedback">
+                  Full name is required (max 150 characters).
+                </div>
+              </div>
+
+              <div class="col-12 col-md-6">
+                <label for="emailInput" class="form-label fw-medium">
+                  Email Address <span class="text-danger">*</span>
+                </label>
+                <input
+                  type="email"
+                  class="form-control"
+                  id="emailInput"
+                  placeholder="e.g. jane.doe@company.com"
+                  required
+                />
+                <div class="invalid-feedback" id="emailFeedback">
+                  Please enter a valid email address.
+                </div>
+              </div>
+
+              <div class="col-12 col-md-6">
+                <label for="phoneInput" class="form-label fw-medium">
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  class="form-control"
+                  id="phoneInput"
+                  maxlength="10"
+                  placeholder="10-digit number (e.g. 0771234567)"
+                />
+                <div class="invalid-feedback" id="phoneFeedback">
+                  Phone number must be exactly 10 digits.
+                </div>
+              </div>
+
+              <div class="col-12 col-md-6">
+                <label for="genderInput" class="form-label fw-medium">
+                  Gender
+                </label>
+                <select class="form-select" id="genderInput">
+                  <option value="">Select gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div class="col-12 col-md-6">
+                <label for="departmentInput" class="form-label fw-medium">
+                  Department
+                </label>
+                <select class="form-select" id="departmentInput">
+                  <option value="">Select department</option>
+                </select>
+              </div>
+
+              <div class="col-12 col-md-6">
+                <label for="designationInput" class="form-label fw-medium">
+                  Designation
+                </label>
+                <select class="form-select" id="designationInput" disabled>
+                  <option value="">Select a department first</option>
+                </select>
+              </div>
+
+              <div class="col-12 col-md-4">
+                <label for="employeeTypeInput" class="form-label fw-medium">
+                  Employee Type
+                </label>
+                <select class="form-select" id="employeeTypeInput">
+                  <option value="">Select type</option>
+                  <option value="Permanent">Permanent</option>
+                  <option value="Contract">Contract</option>
+                  <option value="Part-time">Part-time</option>
+                </select>
+              </div>
+
+              <div class="col-12 col-md-4">
+                <label for="salaryInput" class="form-label fw-medium">
+                  Salary (USD)
+                </label>
+                <input
+                  type="number"
+                  class="form-control"
+                  id="salaryInput"
+                  min="0"
+                  step="0.01"
+                  placeholder="e.g. 65000"
+                />
+                <div class="invalid-feedback" id="salaryFeedback">
+                  Salary must be a non-negative number.
+                </div>
+              </div>
+
+              <div class="col-12 col-md-4">
+                <label for="dateOfJoiningInput" class="form-label fw-medium">
+                  Date of Joining
+                </label>
+                <input
+                  type="date"
+                  class="form-control"
+                  id="dateOfJoiningInput"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer border-top px-4 py-3">
+            <button
+              type="button"
+              class="btn btn-light border px-3"
+              data-bs-dismiss="modal"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              id="saveEmployeeBtn"
+              class="btn btn-primary px-4 d-inline-flex align-items-center gap-2"
+            >
+              <span
+                id="saveBtnSpinner"
+                class="spinner-border spinner-border-sm d-none"
+                role="status"
+                aria-hidden="true"
+              ></span>
+              <span id="saveBtnLabel">Save Employee</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div
+    class="modal fade"
+    id="viewEmployeeModal"
+    tabindex="-1"
+    aria-labelledby="viewEmployeeModalLabel"
+    aria-hidden="true"
+  >
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content border-0 shadow-lg">
+        <div class="modal-header border-bottom px-4 py-3">
+          <h5 class="modal-title fw-semibold mb-0" id="viewEmployeeModalLabel">
+            Employee Details
+          </h5>
+          <button
+            type="button"
+            class="btn-close"
+            data-bs-dismiss="modal"
+            aria-label="Close"
+          ></button>
+        </div>
+
+        <div class="modal-body px-4 py-4">
+          <div id="viewModalLoading" class="text-center py-4 d-none">
+            <div class="spinner-border text-primary mb-2" role="status">
+              <span class="visually-hidden">Loading...</span>
+            </div>
+            <p class="text-muted small mb-0">Fetching employee record...</p>
+          </div>
+
+          <div id="viewModalContent">
+            <div class="d-flex align-items-center gap-3 pb-3 mb-3 border-bottom">
+              <div id="viewAvatar" class="avatar-circle avatar-lg">JD</div>
+              <div class="min-w-0">
+                <h5 id="viewFullName" class="fw-semibold mb-1 text-truncate">—</h5>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <span id="viewEmail" class="text-muted small text-truncate">—</span>
+                  <span id="viewTypeBadge"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="row g-3 detail-grid">
+              <div class="col-6">
+                <span class="detail-label">Department</span>
+                <p id="viewDepartment" class="detail-value mb-0">—</p>
+              </div>
+              <div class="col-6">
+                <span class="detail-label">Designation</span>
+                <p id="viewDesignation" class="detail-value mb-0">—</p>
+              </div>
+              <div class="col-6">
+                <span class="detail-label">Phone</span>
+                <p id="viewPhone" class="detail-value mb-0">—</p>
+              </div>
+              <div class="col-6">
+                <span class="detail-label">Gender</span>
+                <p id="viewGender" class="detail-value mb-0">—</p>
+              </div>
+              <div class="col-6">
+                <span class="detail-label">Salary</span>
+                <p id="viewSalary" class="detail-value mb-0">—</p>
+              </div>
+              <div class="col-6">
+                <span class="detail-label">Date of Joining</span>
+                <p id="viewDateOfJoining" class="detail-value mb-0">—</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer border-top px-4 py-3">
+          <button
+            type="button"
+            class="btn btn-light border px-3"
+            data-bs-dismiss="modal"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            id="viewModalEditBtn"
+            class="btn btn-primary px-3 d-inline-flex align-items-center gap-2"
+          >
+            <i class="bi bi-pencil"></i>
+            <span>Edit</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div
+    class="modal fade"
+    id="deleteConfirmModal"
+    tabindex="-1"
+    aria-labelledby="deleteConfirmModalLabel"
+    aria-hidden="true"
+  >
+    <div class="modal-dialog modal-dialog-centered modal-sm-custom">
+      <div class="modal-content border-0 shadow-lg">
+        <div class="modal-body p-4 text-center">
+          <div class="delete-icon-circle mx-auto mb-3">
+            <i class="bi bi-trash3"></i>
+          </div>
+          <h5 class="fw-semibold mb-2" id="deleteConfirmModalLabel">
+            Delete Employee?
+          </h5>
+          <p class="text-muted small mb-4">
+            Are you sure you want to permanently remove
+            <strong id="deleteEmployeeName" class="text-dark">this employee</strong>?
+            This action cannot be undone.
+          </p>
+          <div class="d-flex justify-content-center gap-2">
+            <button
+              type="button"
+              class="btn btn-light border px-4"
+              data-bs-dismiss="modal"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              id="confirmDeleteBtn"
+              class="btn btn-danger px-4 d-inline-flex align-items-center gap-2"
+            >
+              <span
+                id="deleteBtnSpinner"
+                class="spinner-border spinner-border-sm d-none"
+                role="status"
+                aria-hidden="true"
+              ></span>
+              <span>Delete</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script
+    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+    integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+    crossorigin="anonymous"
+  ></script>
+
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
